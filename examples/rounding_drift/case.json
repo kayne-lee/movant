@@ -1,0 +1,22 @@
+{
+  "id": "rounding_drift",
+  "title": "Time-tracking API v1 -> v2 undocumented rounding change",
+  "old_available": true,
+  "changelog": "Moved from GET /v1/entries to GET /v2/time_entries. Field 'hours' is unchanged.",
+  "record_schema": {
+    "type": "object",
+    "required": ["seconds", "rate_cents", "billable"],
+    "properties": {
+      "seconds": { "type": "integer", "minimum": 0, "maximum": 36000 },
+      "rate_cents": { "type": "integer", "minimum": 1000, "maximum": 50000 },
+      "billable": { "type": "boolean" }
+    }
+  },
+  "request_schema": {
+    "type": "object",
+    "required": ["project"],
+    "properties": {
+      "project": { "type": "string" }
+    }
+  }
+}
