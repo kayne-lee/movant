@@ -1,8 +1,8 @@
-# Theseus
+# Movant
 
-> Replace every plank. Same ship.
+> Move to the new API. Keep the same behaviour.
 
-When an API changes, Theseus aims to move the affected software to the new version and show evidence that it still behaves the same.
+When an API changes, Movant aims to move the affected software to the new version and show evidence that it still behaves the same.
 
 **Status:** early. There is no working code here yet.
 
@@ -18,4 +18,4 @@ The first thing to be built is step 4, the old-versus-fixed testing tool.
 
 ## Why the name
 
-In the Ship of Theseus, every plank is replaced over time, and the question is whether it's still the same ship. API migrations raise the same question about your software.
+In court, a movant is the party that makes a motion. Here, it makes the move: from the old API version to the new one, with evidence.
