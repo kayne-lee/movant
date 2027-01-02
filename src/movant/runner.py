@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
+from .http_runner import HttpSandbox, Normalizer
 from .models import BudgetExceeded, HttpCall, OldUnavailable, Response, RunResult
 
 _mod_counter = itertools.count()
@@ -58,7 +59,7 @@ class HttpClient:
 
 
 class Sandbox:
-    """Isolated provider instance holding records at a fixed timestamp."""
+    """Isolated in-process provider instance holding records at a fixed timestamp."""
 
     def __init__(self, case: MigrationCase, records: dict[str, Any], now: int) -> None:
         self._case = case
@@ -83,20 +84,45 @@ class Sandbox:
 
 
 class MigrationCase:
-    """Represents a self-contained API migration case directory."""
+    """Represents a self-contained API migration case directory (in-process or live HTTP)."""
 
-    def __init__(self, folder: str | Path, budget: int = 2000) -> None:
+    def __init__(
+        self,
+        folder: str | Path,
+        *,
+        budget: int = 2000,
+        old_url: str | None = None,
+        new_url: str | None = None,
+        old_headers: dict[str, str] | None = None,
+        new_headers: dict[str, str] | None = None,
+        normalizer: Normalizer | None = None,
+    ) -> None:
         self.dir = Path(folder)
         self.info: dict[str, Any] = json.loads((self.dir / "case.json").read_text())
         self.id: str = self.info["id"]
-        self.old_available: bool = bool(self.info.get("old_available", True))
+        self.old_url: str | None = old_url or self.info.get("old_url")
+        self.new_url: str | None = new_url or self.info.get("new_url")
+        self.http_mode: bool = bool(self.new_url)
+        self.old_headers: dict[str, str] = old_headers or dict(self.info.get("old_headers", {}))
+        self.new_headers: dict[str, str] = new_headers or dict(self.info.get("new_headers", {}))
+        self.normalizer: Normalizer | None = normalizer
+
+        if self.http_mode:
+            self.old_available: bool = bool(self.old_url)
+        else:
+            self.old_available = bool(self.info.get("old_available", True))
+
         rec_path = self.dir / "recordings.json"
         self.recordings: list[dict[str, Any]] = json.loads(rec_path.read_text()) if rec_path.exists() else []
         self.source: dict[str, str] = {
             "old": (self.dir / "code_old.py").read_text(),
             "new": (self.dir / "code_new.py").read_text(),
         }
-        self._provider_mod = _load_module(self.dir / "provider.py")
+        provider_path = self.dir / "provider.py"
+        if not self.http_mode:
+            self._provider_mod = _load_module(provider_path)
+        else:
+            self._provider_mod = _load_module(provider_path) if provider_path.exists() else None
         conv_path = self.dir / "converter.py"
         self._converter_mod = _load_module(conv_path) if conv_path.exists() else None
         self.runs = 0
@@ -106,7 +132,17 @@ class MigrationCase:
         """Load a fresh copy of code_old.py or code_new.py (resets module-level state)."""
         return _load_module(self.dir / f"code_{which}.py").run
 
-    def sandbox(self, records: dict[str, Any], now: int) -> Sandbox:
+    def sandbox(self, records: dict[str, Any], now: int) -> Sandbox | HttpSandbox:
+        if self.http_mode:
+            assert self.new_url is not None
+            return HttpSandbox(
+                self.old_url,
+                self.new_url,
+                now,
+                old_headers=self.old_headers,
+                new_headers=self.new_headers,
+                normalizer=self.normalizer,
+            )
         return Sandbox(self, records, now)
 
     def execute(

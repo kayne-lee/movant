@@ -4,7 +4,7 @@
 
 When an API changes, Movant moves the affected software to the new version and produces evidence that it still behaves the same—plus an explicit list of what wasn't covered.
 
-**Status:** `v0.1.0` — the core 4-stage differential verification engine and CLI (`movant verify`) are implemented. See [ROADMAP.md](ROADMAP.md) for upcoming milestones.
+**Status:** `v0.2.0` — the core 4-stage differential verifier (`movant verify`), HTTP recording proxy (`movant record`), live/sandbox HTTP runner with write-effect diffing, and schema inference (`movant infer-schema`) are implemented. See [ROADMAP.md](ROADMAP.md) for upcoming milestones.
 
 ## Quickstart
 
@@ -14,8 +14,20 @@ Requires Python 3.11+ (zero external runtime dependencies).
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e .
 
-# Run Movant against the included undocumented rounding-drift example
+# 1. Run Movant against the included undocumented rounding-drift example
 movant verify examples/rounding_drift
+
+# 2. Record real HTTP traffic with automatic secret/token redaction
+movant record --target https://api.example.com --port 8787 --out recordings.json
+
+# 3. Verify old vs. new code against live/sandbox HTTP endpoints
+movant verify ./my-migration \
+  --old-url http://127.0.0.1:8901 \
+  --new-url http://127.0.0.1:8902 \
+  --normalize-uuids --normalize-timestamps
+
+# 4. Infer schemas from recordings when OpenAPI specs are incomplete
+movant infer-schema recordings.json --out schemas.json
 ```
 
 Exit codes:

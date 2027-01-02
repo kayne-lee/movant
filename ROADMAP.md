@@ -30,20 +30,20 @@ Movant's core verifier therefore uses a **4-stage pipeline**:
 
 ## Milestones
 
-### M1 — Core Differential Verification Engine & CLI (`v0.1`)
+### M1 — Core Differential Verification Engine & CLI (`v0.1`) ✅
 Build the standalone Python verifier and CLI (`movant verify`).
-- [ ] Core execution harness, side-effect comparison, and retired-endpoint (`410`) detection
-- [ ] Judge Integrity Gate (old API primary; recording-validated converter fallback with honest `CANT`)
-- [ ] Schema-driven differential fuzzer (boundary values, enums, pagination, multi-request sequences)
-- [ ] Adversarial probe loader (`--probes`) and structured evidence + coverage-gaps report (`PASS` / `FAIL` / `CANT`)
-- [ ] Runnable examples and automated test suite
+- [x] Core execution harness, side-effect comparison, and retired-endpoint (`410`) detection
+- [x] Judge Integrity Gate (old API primary; recording-validated converter fallback with honest `CANT`)
+- [x] Schema-driven differential fuzzer (boundary values, enums, pagination, multi-request sequences)
+- [x] Adversarial probe loader (`--probes`) and structured evidence + coverage-gaps report (`PASS` / `FAIL` / `CANT`)
+- [x] Runnable examples and automated test suite
 
-### M2 — Real HTTP Record/Replay & Sandbox Adapters (`v0.2`)
+### M2 — Real HTTP Record/Replay & Sandbox Adapters (`v0.2`) ✅
 Move from in-process Python providers to real HTTP APIs.
-- [ ] HTTP recording proxy to capture real production/staging traffic into Movant recordings
-- [ ] Live/sandbox HTTP runner comparing old vs. new endpoints with deterministic clock/header normalization
-- [ ] Side-effect and write-count diffing for mutating HTTP requests (`POST`/`PUT`/`PATCH`/`DELETE`)
-- [ ] Automatic response-schema inference from recorded traffic when OpenAPI specs are incomplete
+- [x] HTTP recording proxy (`movant record`) to capture real production/staging traffic into Movant recordings with automatic secret redaction
+- [x] Live/sandbox HTTP runner (`--old-url` / `--new-url`) comparing old vs. new endpoints with volatile field/UUID/timestamp normalization
+- [x] Automatic write-call count and mutating payload diffing (`POST`/`PUT`/`PATCH`/`DELETE`), gated by `--allow-write-diff`
+- [x] Automatic response/request schema inference (`movant infer-schema`) from recorded traffic when OpenAPI specs are incomplete
 
 ### M3 — AI Adversarial Probe Generator & Coverage Diagnostics (`v0.3`)
 Automate Stage 3 and tighten the "what wasn't covered" report.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "movant"
-version = "0.1.0"
+version = "0.2.0"
 description = "Move to the new API. Keep the same behaviour. Differential verification for API migrations."
 readme = "README.md"
 requires-python = ">=3.11"

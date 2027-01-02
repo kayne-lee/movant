@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .http_runner import MUTATING_METHODS, Normalizer
 from .models import BudgetExceeded, EvidenceReport, RunResult, Verdict
 from .runner import MigrationCase
 from .schema_gen import generate_worlds
+from .schema_infer import infer_from_recordings
 
 
 def _validate_converter(case: MigrationCase) -> tuple[bool, str, set[int]]:
@@ -59,12 +61,33 @@ def _is_suspect_converter_diff(
     return None
 
 
+def _normalize_result(res: RunResult, normalizer: Normalizer | None) -> RunResult:
+    if normalizer is None:
+        return res
+    return RunResult(
+        output=normalizer.apply(res.output),
+        error=res.error,
+        calls=res.calls,
+        effects=normalizer.apply(res.effects),
+    )
+
+
+def _write_calls(res: RunResult) -> list[dict[str, Any]]:
+    return [
+        {"method": c.method.upper(), "path": c.path, "status": c.status}
+        for c in res.calls
+        if c.method.upper() in MUTATING_METHODS
+    ]
+
+
 def _run_world(
     case: MigrationCase,
     world: dict[str, Any],
     converter_ok: bool,
     converter_reason: str,
     recorded_statuses: set[int],
+    normalizer: Normalizer | None,
+    allow_write_diff: bool,
 ) -> tuple[Verdict | None, str, int, set[str]]:
     """Run a single world (sequence of requests) on old vs new code."""
     fn_old = case.load("old")
@@ -102,9 +125,32 @@ def _run_world(
             break
 
         compared += 1
-        outputs.add(json.dumps({"o": new_res.output, "e": new_res.error}, sort_keys=True))
+        old_norm = _normalize_result(old_res, normalizer)
+        new_norm = _normalize_result(new_res, normalizer)
+        outputs.add(json.dumps({"o": new_norm.output, "e": new_norm.error}, sort_keys=True))
 
-        if not old_res.same_as(new_res):
+        # Write-count divergence check (mutating HTTP calls)
+        if not allow_write_diff:
+            old_writes = _write_calls(old_res)
+            new_writes = _write_calls(new_res)
+            if len(old_writes) != len(new_writes):
+                return (
+                    Verdict.FAIL,
+                    (
+                        f"write-call count diverged on request #{step_idx + 1}: "
+                        f"old made {len(old_writes)} write(s) {old_writes!r}, "
+                        f"new made {len(new_writes)} write(s) {new_writes!r}"
+                    ),
+                    compared,
+                    outputs,
+                )
+
+        same = (
+            bool(old_norm.error) == bool(new_norm.error)
+            and old_norm.output == new_norm.output
+            and (allow_write_diff or old_norm.effects == new_norm.effects)
+        )
+        if not same:
             if not case.old_available:
                 if not converter_ok:
                     return Verdict.CANT, f"difference found, but {converter_reason}", compared, outputs
@@ -115,8 +161,8 @@ def _run_world(
                 Verdict.FAIL,
                 (
                     f"behaviour differs on request #{step_idx + 1}: "
-                    f"old=(output={old_res.output!r}, error={old_res.error!r}, effects={old_res.effects!r}) "
-                    f"new=(output={new_res.output!r}, error={new_res.error!r}, effects={new_res.effects!r})"
+                    f"old=(output={old_norm.output!r}, error={old_norm.error!r}, effects={old_norm.effects!r}) "
+                    f"new=(output={new_norm.output!r}, error={new_norm.error!r}, effects={new_norm.effects!r})"
                 ),
                 compared,
                 outputs,
@@ -131,10 +177,13 @@ def verify_case(
     probes: list[dict[str, Any]] | None = None,
     fuzz_worlds: int = 80,
     seed: int = 1,
+    normalizer: Normalizer | None = None,
+    allow_write_diff: bool = False,
 ) -> EvidenceReport:
     """Run Movant's 4-stage hybrid verification pipeline on a MigrationCase."""
     gaps: list[str] = []
     stages_run: list[str] = []
+    eff_normalizer = normalizer or case.normalizer
 
     # Stage 1: Judge Integrity Gate
     stages_run.append("judge_gate")
@@ -143,7 +192,7 @@ def verify_case(
     recorded_statuses: set[int] = set()
 
     if case.old_available:
-        judge = "old_api"
+        judge = "old_api_http" if case.http_mode else "old_api"
     else:
         converter_ok, converter_reason, recorded_statuses = _validate_converter(case)
         judge = "converter_verified" if converter_ok else "converter_untrusted"
@@ -151,6 +200,9 @@ def verify_case(
             "Old API was unavailable; judged via compatibility converter"
             + ("" if converter_ok else f" ({converter_reason})")
         )
+
+    if allow_write_diff:
+        gaps.append("Write-call count and effect diffs were explicitly allowed (--allow-write-diff)")
 
     worlds_tested = 0
     requests_compared = 0
@@ -162,7 +214,13 @@ def verify_case(
         for world in worlds:
             try:
                 verdict, reason, compared, outs = _run_world(
-                    case, world, converter_ok, converter_reason, recorded_statuses
+                    case,
+                    world,
+                    converter_ok,
+                    converter_reason,
+                    recorded_statuses,
+                    eff_normalizer,
+                    allow_write_diff,
                 )
             except BudgetExceeded:
                 gaps.append(f"Execution budget ({case.budget} runs) reached during {stage_name}")
@@ -187,7 +245,7 @@ def verify_case(
 
     # Stage 2: Recording Replay
     rec_worlds = [
-        {"records": r["records"], "reqs": [r["req"]], "now": r["now"]}
+        {"records": r.get("records", {}), "reqs": [r["req"]], "now": r.get("now", 1750000000)}
         for r in case.recordings
     ]
     if rec_worlds:
@@ -205,9 +263,16 @@ def verify_case(
     else:
         gaps.append("No adversarial probes supplied (--probes)")
 
-    # Stage 4: Schema-Driven Differential Fuzzing
-    if fuzz_worlds > 0 and (case.info.get("record_schema") or case.info.get("request_schema")):
-        generated = generate_worlds(case.info, case.recordings, count=fuzz_worlds, seed=seed)
+    # Stage 4: Schema-Driven Differential Fuzzing (auto-infer schemas from recordings if absent)
+    effective_info = dict(case.info)
+    if not effective_info.get("record_schema") and not effective_info.get("request_schema") and case.recordings:
+        inferred = infer_from_recordings(case.recordings)
+        if inferred.get("record_schema") or inferred.get("request_schema"):
+            effective_info.update({k: v for k, v in inferred.items() if k in ("record_schema", "request_schema")})
+            gaps.append("Schemas were inferred from recordings (provider specs were absent)")
+
+    if fuzz_worlds > 0 and (effective_info.get("record_schema") or effective_info.get("request_schema")):
+        generated = generate_worlds(effective_info, case.recordings, count=fuzz_worlds, seed=seed)
         early = run_stage("schema_fuzzer", generated)
         if early:
             return early
